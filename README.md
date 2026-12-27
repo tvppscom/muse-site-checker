@@ -5,9 +5,14 @@
 给 Muse（或任何能跑 Python 的 AI Agent）用的极简网站体检工具，
 借鉴社区技能概念、自己重写，零依赖、只读、安全：
 
-- **https 可达性**与 http→https 301 跳转
+- **https 可达性 + 响应时间**、http→https 301 跳转、www/裸域互跳
+- **SSL 证书**到期时间与签发者（直连受限的网络环境下会如实标注读不到）
+- **SEO 基础**：title、meta description、canonical、viewport、lang
+- **安全头**：HSTS、X-Content-Type-Options、X-Frame-Options、压缩与缓存
 - **robots.txt**：是否误拦 Baiduspider / Googlebot / Bingbot，sitemap 声明行
 - **sitemap.xml**：链接数量、链接域名与站点是否一致（不一致会导致搜索引擎收录错域名，是真实踩过的坑）
+- **软 404 检测**：不存在的页面是否错误返回 200
+- **健康评分** 0-100 与问题清单；支持 `--json` 输出
 
 ## 安装（Muse）
 
@@ -18,7 +23,7 @@ git clone https://github.com/tvppscom/muse-site-checker.git ~/workspace/custom-s
 ## 直接使用
 
 ```bash
-python3 scripts/sitecheck.py www.example.com blog.example.com
+python3 scripts/sitecheck.py www.example.com blog.example.com [--json]
 ```
 
 ## 许可

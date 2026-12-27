@@ -12,6 +12,4 @@ Python 标准库、零依赖、只读：只向被查站点发 GET/HEAD 请求。
 python3 ~/workspace/custom-skills/site-checker/scripts/sitecheck.py <域名> [域名...]
 ```
 
-检查项：https 可达、http 是否 301 到 https、robots.txt 是否拦截
-Baiduspider/Googlebot/Bingbot、sitemap.xml 链接数与域名是否与站点一致
-（域名不一致是收录丢失的常见元凶）。
+v2 检查项：https+响应时间、http 301、www/裸域、SSL 到期、title/meta/canonical/viewport、安全头、robots 蜘蛛拦截、sitemap 域名一致性、软 404、健康评分；--json 输出。
