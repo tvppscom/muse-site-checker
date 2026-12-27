@@ -10,7 +10,7 @@ import json, re, socket, ssl, sys, time
 import urllib.request, urllib.error
 from datetime import datetime, timezone
 
-UA = "site-checker/2.0 (personal read-only tool)"
+UA = "site-checker/2.1 (personal read-only tool)"
 
 def fetch(url, follow=True, limit=300000):
     class NoRedir(urllib.request.HTTPRedirectHandler):
@@ -115,12 +115,28 @@ def show(r):
     print(f"canonical: {r['seo']['canonical']}  viewport:{r['seo']['viewport']} lang:{r['seo']['lang']}")
     print(f"robots: {r['robots']}")
     print(f"sitemap: {r['sitemap']}  404-test: {r['custom_404_status']}")
+    for pt in r.get("page_times", []):
+        print(f"  page {pt['ms']}ms {pt['status']} {pt['url']}")
     print("warnings:", "; ".join(r["warnings"]) or "none")
 
 if __name__ == "__main__":
-    args = [a for a in sys.argv[1:] if a != "--json"]
+    pages = 0
+    argv = sys.argv[1:]
+    if "--pages" in argv:
+        i = argv.index("--pages"); pages = int(argv[i+1]); argv = argv[:i] + argv[i+2:]
+    args = [a for a in argv if a != "--json"]
     if not args: print(__doc__); sys.exit(2)
     results = [check(d) for d in args]
+    if pages:
+        for r in results:
+            sm = fetch(f"https://{r['domain']}/sitemap.xml")
+            locs = re.findall(r"<loc>([^<]+)</loc>", sm["body"])[:pages]
+            r["page_times"] = []
+            for u in locs:
+                f = fetch(u)
+                r["page_times"].append({"url": u, "status": f["status"], "ms": f["ms"]})
+            slow = [x for x in r["page_times"] if x["ms"] > 3000]
+            if slow: r["warnings"].append(f"{len(slow)} slow pages >3s")
     if "--json" in sys.argv: print(json.dumps(results, ensure_ascii=False, indent=2))
     else:
         for r in results: show(r); print()
