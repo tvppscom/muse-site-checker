@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""site-checker v2: deep website health check. Standard library only.
+"""site-checker v3: deep website health check. Standard library only.
 By tvppscom - free online toolbox: www.tvpps.com
 Checks: https + response time, http->https redirect, www/non-www,
 SSL certificate expiry, title/meta description/canonical/viewport,
@@ -10,7 +10,7 @@ import json, re, socket, ssl, sys, time
 import urllib.request, urllib.error
 from datetime import datetime, timezone
 
-UA = "site-checker/2.1 (personal read-only tool)"
+UA = "site-checker/3.0 (personal read-only tool)"
 
 def fetch(url, follow=True, limit=300000):
     class NoRedir(urllib.request.HTTPRedirectHandler):
@@ -100,6 +100,36 @@ def check(domain):
     nf = fetch(f"https://{domain}/sitecheck-nonexistent-{int(time.time())}")
     r["custom_404_status"] = nf["status"]
     if nf["status"] == 200: r["warnings"].append("soft 404 (missing page returns 200)")
+    # v3 SEO audit
+    h1s = re.findall(r"<h1[^>]*>(.*?)</h1>", body, re.I|re.S)
+    imgs = re.findall(r"<img[^>]*>", body, re.I)
+    noalt = [i for i in imgs if not re.search(r'alt=["\'][^"\']+', i, re.I)]
+    links = re.findall(r'href=["\']([^"\'#]+)["\']', body, re.I)
+    internal = [l for l in links if l.startswith("/") or domain in l]
+    external = [l for l in links if l.startswith("http") and domain not in l]
+    r["seo_audit"] = {
+        "title_len": len(r["seo"]["title"] or ""), "meta_len": len(r["seo"]["meta_description"] or ""),
+        "h1_count": len(h1s), "h1": [re.sub(r"<[^>]+>","",h).strip()[:80] for h in h1s[:3]],
+        "images": len(imgs), "images_no_alt": len(noalt),
+        "internal_links": len(internal), "external_links": len(external),
+        "og_title": bool(re.search(r'property=["\']og:title', body, re.I)),
+        "favicon": bool(re.search(r'rel=["\'][^"\']*icon', body, re.I)),
+    }
+    if len(h1s) != 1: r["warnings"].append(f"H1 count {len(h1s)} (should be 1)")
+    if noalt: r["warnings"].append(f"{len(noalt)} images missing alt")
+    if r["seo_audit"]["title_len"] and not (10 <= r["seo_audit"]["title_len"] <= 60): r["warnings"].append("title length not ideal 10-60")
+    if r["seo_audit"]["meta_len"] and not (50 <= r["seo_audit"]["meta_len"] <= 160): r["warnings"].append("meta description length not ideal 50-160")
+    if not r["seo_audit"]["og_title"]: r["warnings"].append("no og:title (social share)")
+    if not r["seo_audit"]["favicon"]: r["warnings"].append("no favicon")
+    # dead link sample: check up to 10 internal links
+    from urllib.parse import urljoin
+    dead=[]
+    for l in internal[:10]:
+        u=urljoin(f"https://{domain}/", l)
+        f=fetch(u)
+        if f["status"] and f["status"]>=400: dead.append((u,f["status"]))
+    r["dead_links_sample"]=dead
+    if dead: r["warnings"].append(f"{len(dead)} dead internal links in sample")
     r["score"] = max(0, 100 - 10 * len(r["warnings"]))
     return r
 
@@ -117,6 +147,7 @@ def show(r):
     print(f"sitemap: {r['sitemap']}  404-test: {r['custom_404_status']}")
     for pt in r.get("page_times", []):
         print(f"  page {pt['ms']}ms {pt['status']} {pt['url']}")
+    if "seo_audit" in r: print(f"seo-audit: {r['seo_audit']} dead-sample:{r.get('dead_links_sample')}")
     print("warnings:", "; ".join(r["warnings"]) or "none")
 
 if __name__ == "__main__":
