@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""site-checker v3: deep website health check. Standard library only.
+"""site-checker v3.1: deep website health check. Standard library only.
 By tvppscom - free online toolbox: www.tvpps.com
 Checks: https + response time, http->https redirect, www/non-www,
 SSL certificate expiry, title/meta description/canonical/viewport,
@@ -10,7 +10,7 @@ import json, re, socket, ssl, sys, time
 import urllib.request, urllib.error
 from datetime import datetime, timezone
 
-UA = "site-checker/3.0 (personal read-only tool)"
+UA = "site-checker/3.1 (personal read-only tool)"
 
 def fetch(url, follow=True, limit=300000):
     class NoRedir(urllib.request.HTTPRedirectHandler):
@@ -24,7 +24,8 @@ def fetch(url, follow=True, limit=300000):
             if r.headers.get("Content-Encoding") == "gzip":
                 import gzip as gz; body = gz.decompress(body)
             return {"status": r.status, "final": r.geturl(), "headers": dict(r.headers),
-                    "body": body.decode("utf-8", "replace"), "ms": int((time.time()-t0)*1000)}
+                    "body": body.decode(r.headers.get_content_charset() or "utf-8", "replace"),
+                    "ms": int((time.time()-t0)*1000)}
     except urllib.error.HTTPError as e:
         return {"status": e.code, "final": url, "headers": dict(e.headers), "body": "",
                 "ms": int((time.time()-t0)*1000)}
@@ -45,9 +46,65 @@ def ssl_expiry(domain):
     except Exception as e:
         return {"error": str(e)}
 
+
+def attr(tag, name):
+    m = re.search(rf"{name}\s*=\s*[\"']([^\"']*)", tag, re.I)
+    return m.group(1).strip() if m else None
+
+def meta_content(body, key, value):
+    for tag in re.findall(r"<meta\b[^>]*>", body, re.I):
+        if (attr(tag, key) or "").lower() == value.lower():
+            return attr(tag, "content")
+    return None
+
+def link_href(body, rel):
+    for tag in re.findall(r"<link\b[^>]*>", body, re.I):
+        if rel.lower() in (attr(tag, "rel") or "").lower().split():
+            return attr(tag, "href")
+    return None
+
+def normalize_domain(value):
+    import urllib.parse
+    value = value.strip().lower()
+    if "://" in value:
+        value = urllib.parse.urlparse(value).hostname or value
+    else:
+        value = value.split("/")[0].split(":")[0].strip(".")
+    return value
+
+def host_matches(url, domain):
+    import urllib.parse
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    base = domain[4:] if domain.startswith("www.") else domain
+    host_base = host[4:] if host.startswith("www.") else host
+    return host_base == base or host_base.endswith("." + base)
+
+def robots_blocks(body, bots=("Baiduspider", "Googlebot", "Bingbot")):
+    groups, agents, rules = [], [], []
+    for raw in body.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            if agents: groups.append((agents, rules)); agents, rules = [], []
+            continue
+        if ":" not in line: continue
+        key, value = [x.strip() for x in line.split(":", 1)]
+        if key.lower() == "user-agent":
+            if rules and agents: groups.append((agents, rules)); agents, rules = [], []
+            agents.append(value.lower())
+        elif key.lower() in ("disallow", "allow"):
+            rules.append((key.lower(), value))
+    if agents: groups.append((agents, rules))
+    blocked = []
+    for bot in bots:
+        for agents, rules in groups:
+            if bot.lower() in agents or "*" in agents:
+                if any(k == "disallow" and v == "/" for k, v in rules) and not any(k == "allow" and v == "/" for k, v in rules):
+                    if bot not in blocked: blocked.append(bot)
+    return blocked
+
 def check(domain):
-    domain = re.sub(r"^https?://", "", domain).strip("/")
-    r = {"domain": domain, "warnings": []}
+    domain = normalize_domain(domain)
+    r = {"domain": domain, "warnings": [], "checked_at": datetime.now(timezone.utc).isoformat()}
     home = fetch(f"https://{domain}/")
     r["https"] = {"status": home["status"], "final": home["final"], "ms": home["ms"]}
     if home["status"] != 200: r["warnings"].append(f"https status {home['status']}")
@@ -66,8 +123,8 @@ def check(domain):
         m = re.search(pat, body, re.I | re.S); return m.group(1).strip()[:160] if m else None
     r["seo"] = {
         "title": grab(r"<title>(.*?)</title>"),
-        "meta_description": grab(r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']*)'),
-        "canonical": grab(r'<link[^>]+rel=["\']canonical["\'][^>]+href=["\']([^"\']*)'),
+        "meta_description": meta_content(body, "name", "description"),
+        "canonical": link_href(body, "canonical"),
         "viewport": bool(re.search(r'name=["\']viewport["\']', body, re.I)),
         "lang": grab(r'<html[^>]+lang=["\']([^"\']*)'),
     }
@@ -81,8 +138,7 @@ def check(domain):
     if not r["headers"]["strict-transport-security"]: r["warnings"].append("no HSTS")
     robots = fetch(f"https://{domain}/robots.txt")
     if robots["status"] == 200:
-        blocked = [b for b in ("Baiduspider", "Googlebot", "Bingbot")
-                   if re.search(rf"(?is)user-agent:\s*{b}.*?disallow:\s*/\s*(\n|$)", robots["body"])]
+        blocked = robots_blocks(robots["body"])
         r["robots"] = {"ok": True, "blocks": blocked,
                        "sitemaps": re.findall(r"(?im)^sitemap:\s*(\S+)", robots["body"])}
         if blocked: r["warnings"].append(f"robots blocks {blocked}")
@@ -93,7 +149,9 @@ def check(domain):
     if sm["status"] == 200:
         locs = re.findall(r"<loc>([^<]+)</loc>", sm["body"])
         hosts = sorted(set(re.sub(r"^https?://([^/]+).*", r"\1", u) for u in locs))
-        r["sitemap"] = {"urls": len(locs), "hosts": hosts}
+        is_index = "<sitemapindex" in sm["body"].lower()
+        r["sitemap"] = {"urls": len(locs), "hosts": hosts, "is_index": is_index,
+                        "child_sitemaps": len(locs) if is_index else 0}
         if hosts and domain not in hosts: r["warnings"].append(f"sitemap host mismatch {hosts}")
     else:
         r["sitemap"] = {"status": sm["status"]}; r["warnings"].append("no sitemap.xml")
@@ -105,14 +163,14 @@ def check(domain):
     imgs = re.findall(r"<img[^>]*>", body, re.I)
     noalt = [i for i in imgs if not re.search(r'alt=["\'][^"\']+', i, re.I)]
     links = re.findall(r'href=["\']([^"\'#]+)["\']', body, re.I)
-    internal = [l for l in links if l.startswith("/") or domain in l]
-    external = [l for l in links if l.startswith("http") and domain not in l]
+    internal = [l for l in links if l.startswith("/") or host_matches(l, domain)]
+    external = [l for l in links if l.startswith("http") and not host_matches(l, domain)]
     r["seo_audit"] = {
         "title_len": len(r["seo"]["title"] or ""), "meta_len": len(r["seo"]["meta_description"] or ""),
         "h1_count": len(h1s), "h1": [re.sub(r"<[^>]+>","",h).strip()[:80] for h in h1s[:3]],
         "images": len(imgs), "images_no_alt": len(noalt),
         "internal_links": len(internal), "external_links": len(external),
-        "og_title": bool(re.search(r'property=["\']og:title', body, re.I)),
+        "og_title": bool(meta_content(body, "property", "og:title")),
         "favicon": bool(re.search(r'rel=["\'][^"\']*icon', body, re.I)),
     }
     if len(h1s) != 1: r["warnings"].append(f"H1 count {len(h1s)} (should be 1)")
@@ -150,24 +208,29 @@ def show(r):
     if "seo_audit" in r: print(f"seo-audit: {r['seo_audit']} dead-sample:{r.get('dead_links_sample')}")
     print("warnings:", "; ".join(r["warnings"]) or "none")
 
-if __name__ == "__main__":
-    pages = 0
-    argv = sys.argv[1:]
-    if "--pages" in argv:
-        i = argv.index("--pages"); pages = int(argv[i+1]); argv = argv[:i] + argv[i+2:]
-    args = [a for a in argv if a != "--json"]
-    if not args: print(__doc__); sys.exit(2)
-    results = [check(d) for d in args]
-    if pages:
+def main(argv=None):
+    import argparse
+    parser = argparse.ArgumentParser(description="Read-only website health and SEO check.")
+    parser.add_argument("domains", nargs="+")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--pages", type=int, default=0, help="sample this many sitemap pages for response time")
+    args = parser.parse_args(argv)
+    results = [check(d) for d in args.domains]
+    if args.pages:
         for r in results:
             sm = fetch(f"https://{r['domain']}/sitemap.xml")
-            locs = re.findall(r"<loc>([^<]+)</loc>", sm["body"])[:pages]
+            locs = re.findall(r"<loc>([^<]+)</loc>", sm["body"])[:args.pages]
             r["page_times"] = []
             for u in locs:
                 f = fetch(u)
                 r["page_times"].append({"url": u, "status": f["status"], "ms": f["ms"]})
             slow = [x for x in r["page_times"] if x["ms"] > 3000]
             if slow: r["warnings"].append(f"{len(slow)} slow pages >3s")
-    if "--json" in sys.argv: print(json.dumps(results, ensure_ascii=False, indent=2))
+    if args.json:
+        print(json.dumps(results, ensure_ascii=False, indent=2))
     else:
         for r in results: show(r); print()
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())

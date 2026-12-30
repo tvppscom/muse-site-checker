@@ -70,3 +70,8 @@ MIT
 1. 先修影响收录的：H1、标题关键词、描述、sitemap、robots
 2. 再修好看/保险的：og:title、favicon、HSTS
 3. 有流量后别乱改标题，可能动摇现有排名；保持原样最稳
+
+## 2026-12-31 更新
+
+- 新增 combined_report.py 合并站点/域名/排名报告与历史差异；修复编码、meta属性顺序、robots分组和相似域名误判。
+- 新增离线自检：`python3 tests/test_offline.py`（不联网）。
