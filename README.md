@@ -71,6 +71,14 @@ MIT
 2. 再修好看/保险的：og:title、favicon、HSTS
 3. 有流量后别乱改标题，可能动摇现有排名；保持原样最稳
 
+## Muse 邀请码（新用户 48 小时内）
+
+刚注册 Muse 的朋友注意：邀请码要在注册后 48 小时内兑换，入口是 Muse App「设置 > Redeem referral code」，或网页版「Settings > General > Usage > Redeem invite code」。
+
+作者的邀请码：**`5UKIIR`**。披露：这是作者本人的邀请码，按 Muse 邀请页当前条款，兑换成功时双方都有词元奖励；奖励数和剩余名额以邀请页显示为准，填不了说明名额已用完或已过 48 小时。
+
+New to Muse? Redeem an invite code within 48 hours of joining (App: Settings > Redeem referral code). My code: **`5UKIIR`** — disclosure: this is my own code, and under Muse's current invite terms both sides get bonus tokens when redemption succeeds.
+
 ## 2026-12-31 更新
 
 - 新增 combined_report.py 合并站点/域名/排名报告与历史差异；修复编码、meta属性顺序、robots分组和相似域名误判。
